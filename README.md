@@ -40,9 +40,9 @@ The People tab lists everyone across the loaded events, with what they're doing 
 
 ![People tab: each volunteer's role and shift per event, with a volunteer's details pane open on the right](docs/people.png)
 
-- **Flags:** needs clearance, minor, not notified, no shift set, training incomplete, consent not signed, assigned some days only, role differs by day, and here last season.
+- **Flags:** needs clearance, PA or CA clearances incomplete, minor, not notified, no shift set, training incomplete, consent not signed, assigned some days only, role differs by day, and here last season.
 - **Filter and export.** Filter by status or role, copy everyone's emails for a BCC, download the roster, or copy it straight into Google Sheets.
-- **Reminder drafts.** One click opens an email draft for each person who still owes clearance, training or the consent form. You review and send them yourself.
+- **Reminder drafts.** One click opens an email draft for each person who still owes something, all in one email: Youth Protection training or screening, Pennsylvania or California state clearances (with what that state requires and where to submit it), required training for their role, or the consent form. You review and send them yourself.
 - **Volunteer details.** Click a name anywhere for a side pane: what they're doing at your events first, then clearance and paperwork, their profile, this season's assignments, past seasons grouped by role, and coordinator comments (FIRST support emails are kept separate and folded away). Step through a list with ‹ › or the arrow keys.
 
 ### Find any volunteer

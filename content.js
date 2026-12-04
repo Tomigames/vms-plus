@@ -670,6 +670,11 @@
   // courses for roles they hold at this event count here.
   const owedTraining = (e) => (e && e.training ? e.training : []).filter((t) => t.required && !t.done
     && e.assign.some((a) => a.role.toLowerCase() === cleanRole(t.role || '').toLowerCase()));
+  const STATE_CLEARANCES = [{ key: 'YPPStatusPA', name: 'Pennsylvania', abbr: 'PA' }, { key: 'YPPStatusCA', name: 'California', abbr: 'CA' }];
+  const stateMissing = (t) => {
+    const s = String(t || '').trim();
+    return !!s && !/^meets/i.test(s) && !/no known roles/i.test(s);
+  };
   function buildPeople(loaded) {
     const people = new Map();
     const get = (v) => {
@@ -731,8 +736,13 @@
       const shifts = assigns.flatMap((a) => a.shifts);
       p.assignedAnywhere = assigns.length > 0;
       p.flags = [];
+      // Pennsylvania and California add their own clearances on top of FIRST's. VMS reports each state separately:
+      // "Meets ...", "Incomplete", "no known roles which require local state clearances", or blank (not checked).
+      p.states = STATE_CLEARANCES.filter(({ key }) => evs.some((e) => e.recs.some(({ v }) => stateMissing(v[key]))))
+        .map(({ name }) => name);
       if (p.age != null && p.age < 18) p.flags.push('minor');
       if (!p.cleared) p.flags.push('clearance');
+      if (p.states.length) p.flags.push('state');
       if (shifts.some((s) => s.time === ALL_DAY)) p.flags.push('allday');
       if (shifts.some((s) => !s.notified)) p.flags.push('unnotified');
       if (assigns.some((a) => a.shifts.length === 0 && !a.admin)) p.flags.push('noshift');
@@ -750,6 +760,7 @@
   const FLAG_LABEL = {
     minor: 'Minor',
     clearance: 'Needs clearance',
+    state: 'State clearances incomplete',
     allday: '6am–10pm',
     unnotified: 'Not notified',
     noshift: 'No shift set',
@@ -760,7 +771,15 @@
     consent: 'Consent not signed',
     returning: 'Here last season',
   };
-  const FLAG_TONE = { minor: 'info', clearance: 'bad', allday: 'warn', unnotified: 'warn', noshift: 'warn', multirole: 'info', partial: 'warn', rolediff: 'info', training: 'warn', consent: 'warn', returning: 'ok' };
+  // A person's flag as a chip. State clearances name the state ("PA clearances incomplete").
+  const flagChip = (p, f) => {
+    if (f === 'state') {
+      const abbr = (p.states || []).map((n) => STATE_CLEARANCES.find((x) => x.name === n).abbr).join(' and ');
+      return chip(FLAG_TONE.state, abbr + ' clearances incomplete', (p.states || []).join(' and ') + ' clearances are not complete in FIRST\u2019s records');
+    }
+    return chip(FLAG_TONE[f], FLAG_LABEL[f], f === 'clearance' ? p.clearance : '');
+  };
+  const FLAG_TONE = { minor: 'info', clearance: 'bad', state: 'bad', allday: 'warn', unnotified: 'warn', noshift: 'warn', multirole: 'info', partial: 'warn', rolediff: 'info', training: 'warn', consent: 'warn', returning: 'ok' };
 
   // ---------- UI ----------
 
@@ -2083,11 +2102,12 @@
     ['noshift', 'On schedule, no shift set'],
     ['partial', 'Assigned some days only'],
     ['rolediff', 'Role differs by day'],
-    ['todo', 'Anything outstanding (clearance, training, consent)'],
+    ['todo', 'Anything outstanding (clearance, state clearances, training, consent)'],
     ['training', 'Required training incomplete'],
     ['consent', 'Consent not signed'],
     ['returning', 'Here last season'],
     ['clearance', 'Needs clearance'],
+    ['state', 'PA or CA clearances incomplete'],
     ['minor', 'Minors'],
     ['adult', 'Adults only'],
   ];
@@ -2121,7 +2141,7 @@
     }
     const roleNames = [...new Set(loaded.flatMap(({ roles }) => roles.map((r) => r.name)))].sort();
     const emails = [...new Set(shown.map((p) => p.email).filter(Boolean))];
-    const remind = ['todo', 'clearance', 'training', 'consent'].includes(state.status) ? state.status : '';
+    const remind = ['todo', ...REMIND_KINDS].includes(state.status) ? state.status : '';
 
     const evCell = (ev, p) => {
       const e = p.ev[ev.id];
@@ -2162,7 +2182,7 @@
         h('button', { disabled: !shown.length, title: 'Copies the same roster; paste into cell A1 of a sheet', onclick: () => copyRoster(shown) }, 'Copy for Sheets')),
       remind ? h('div', { class: 'msg' },
         h('strong', {}, 'Reminders. '),
-        'Draft email opens one message per person covering everything they still owe: clearance, required training and the consent form, '
+        'Draft email opens one message per person covering everything they still owe: clearance, Pennsylvania or California clearances, required training and the consent form, '
           + 'whichever apply. Nothing is sent until you send it. To write to everyone at once, copy the emails for BCC and ',
         h('a', { href: '#', onclick: (e) => {
           e.preventDefault();
@@ -2189,7 +2209,7 @@
             nameLink(p),
             h('div', { class: 'sub' }, p.email + (p.age != null ? ' · age ' + p.age : ''))),
           loaded.map(({ ev }) => evCell(ev, p)),
-          h('td', {}, p.flags.map((f) => chip(FLAG_TONE[f], FLAG_LABEL[f], f === 'clearance' ? p.clearance : ''))),
+          h('td', {}, p.flags.map((f) => flagChip(p, f))),
           remind ? h('td', {}, (() => {
             const kinds = owed(p);
             const when = draftedWhen(p);
@@ -2475,8 +2495,28 @@
     return out;
   }
   // The things a volunteer can still owe, in the order they are written in an email.
-  const REMIND_KINDS = ['clearance', 'training', 'consent'];
-  const REMIND_NAME = { clearance: 'clearance', training: 'training', consent: 'consent form' };
+  const REMIND_KINDS = ['clearance', 'state', 'training', 'consent'];
+  const REMIND_NAME = { clearance: 'clearance', state: 'state clearances', training: 'training', consent: 'consent form' };
+  const YPP_URL = 'https://www.firstinspires.org/programs/youth-protection-program';
+  const PA_FORM_URL = 'https://app.smartsheet.com/b/form/225f62e442bb48b0899d9a92b4ffe77b';
+  // What each state asks for, from FIRST's Youth Protection page.
+  const STATE_TEXT = {
+    Pennsylvania: {
+      title: 'Pennsylvania clearances',
+      lines: ['Pennsylvania law requires adults who volunteer with youth to hold state clearances, and yours are not complete in FIRST\u2019s records yet:',
+        '- PA Child Abuse History Clearance',
+        '- PA State Police Criminal History Clearance',
+        '- FBI fingerprint check, or the PA Resident Disclosure Statement if you have lived in Pennsylvania for the past 10 years',
+        'If you live outside Pennsylvania and volunteer here less than 30 days a year, the Non-Resident Disclosure Statement can be used instead. '
+          + 'Submit your documents to FIRST with this form, and allow up to 5 business days for them to show in your Dashboard: ' + PA_FORM_URL],
+    },
+    California: {
+      title: 'California requirements',
+      lines: ['California law requires regular volunteers with youth to complete two things, and yours are not complete in FIRST\u2019s records yet:',
+        '- A Live Scan fingerprint background check',
+        '- California Mandated Reporter training, taken through the state\u2019s official training site'],
+    },
+  };
   const owed = (p) => REMIND_KINDS.filter((k) => p.flags.includes(k));
 
   // The text of a reminder covering `kinds`. With a person it is addressed to them; without, it is a general
@@ -2488,8 +2528,17 @@
     const hello = p && p.first ? 'Hi ' + p.first + ',' : 'Hello,';
     const items = [];
     if (kinds.includes('clearance')) {
-      items.push({ title: 'Youth Protection screening', lines: ['Your FIRST Youth Protection screening is not complete yet, and you cannot be confirmed in a role until it is. '
-        + 'Sign in to your FIRST Dashboard and follow the screening steps shown there.'] });
+      // VMS says why someone isn't cleared: this season's training, or the screening (background check) step.
+      const why = p ? p.clearance : '';
+      items.push(/training/i.test(why)
+        ? { title: 'Youth Protection training', lines: ['You still need to complete this season\u2019s FIRST Youth Protection training, and you cannot be confirmed in a role until you do. '
+          + 'Sign in to your FIRST Dashboard to take it.'] }
+        : { title: 'Youth Protection screening', lines: ['Your FIRST Youth Protection screening is not complete yet, and you cannot be confirmed in a role until it is. '
+          + 'Sign in to your FIRST Dashboard and follow the screening steps shown there.'] });
+    }
+    if (kinds.includes('state')) {
+      // Without a person (the general BCC text) both states are described, so it fits anyone.
+      (p ? p.states || [] : STATE_CLEARANCES.map((x) => x.name)).forEach((n) => items.push({ ...STATE_TEXT[n] }));
     }
     if (kinds.includes('training')) {
       const courses = p ? missingTraining(p) : [];
@@ -2500,14 +2549,19 @@
     }
     const one = items.length === 1;
     const subject = one
-      ? { clearance: 'Youth Protection screening for ', training: 'Training to complete before ', consent: 'Consent and Release form for ' }[kinds[0]] + where
+      ? (kinds[0] === 'state' ? items[0].title + ' for ' : { clearance: items[0].title + ' for ', training: 'Training to complete before ', consent: 'Consent and Release form for ' }[kinds[0]]) + where
       : 'A few things to complete before ' + where;
     const intro = one ? 'There is one thing to take care of before the event.'
       : p ? 'There are ' + items.length + ' things to take care of before the event.'
         : 'One or more of the following may still be outstanding for you. Please check each one before the event.';
     const body = [hello, '', 'Thank you for volunteering at ' + where + '. ' + intro, ''];
     items.forEach((it, i) => { body.push((one ? '' : (i + 1) + '. ') + it.title, ...it.lines, ''); });
-    body.push((one ? 'This is' : items.length === 2 ? 'Both of these are' : 'All of these are') + ' in your FIRST Dashboard: ' + DASHBOARD_URL, '', 'Thank you!');
+    const stateItems = items.filter((it) => Object.values(STATE_TEXT).some((x) => x.title === it.title)).length;
+    const dash = items.length - stateItems;
+    if (dash) body.push((stateItems ? (dash === 1 ? 'The other item is' : 'The other items are') : one ? 'This is' : items.length === 2 ? 'Both of these are' : 'All of these are')
+      + ' in your FIRST Dashboard: ' + DASHBOARD_URL, '');
+    if (stateItems) body.push('FIRST\u2019s Youth Protection page has the forms and step-by-step guides: ' + YPP_URL, '');
+    body.push('Thank you!');
     return { subject, body: body.join('\n') };
   }
   // When this person's current reminder was last drafted (0 = not yet).
@@ -3303,7 +3357,7 @@
             h('button', { class: 'xbtn', title: 'Next person (\u2192)', 'aria-label': 'Next person', disabled: at === list.length - 1, onclick: () => stepDetail(1) }, '\u203a'));
         })(),
         h('button', { class: 'xbtn paneclose', onclick: closeDetail, title: 'Close (Esc)', 'aria-label': 'Close this volunteer' }, '×')),
-      person.flags.length ? h('div', {}, person.flags.map((f) => chip(FLAG_TONE[f], FLAG_LABEL[f], f === 'clearance' ? person.clearance : ''))) : '',
+      person.flags.length ? h('div', {}, person.flags.map((f) => flagChip(person, f))) : '',
       h('div', {}, perEvent),
       h('h3', {}, 'Contact'),
       kv([
