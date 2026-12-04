@@ -43,6 +43,7 @@ The People tab lists everyone across the loaded events, with what they're doing 
 - **Flags:** needs clearance, PA or CA clearances incomplete, minor, not notified, no shift set, training incomplete, consent not signed, assigned some days only, role differs by day, and here last season.
 - **Filter and export.** Filter by status or role, copy everyone's emails for a BCC, download the roster, or copy it straight into Google Sheets.
 - **Reminder drafts.** One click opens an email draft for each person who still owes something, all in one email: Youth Protection training or screening, Pennsylvania or California state clearances (with what that state requires and where to submit it), required training for their role, or the consent form. You review and send them yourself.
+- **Your own wording.** Prefer to write reminders yourself? **Use my own wording** opens a template editor: write the subject and email around `{checklist}`, reword each section, and use variables like `{first}`, `{roles}`, `{dates}` and `{courses}` to fill in each person's details. A live preview shows exactly what one volunteer will get.
 - **Volunteer details.** Click a name anywhere for a side pane: what they're doing at your events first, then clearance and paperwork, their profile, this season's assignments, past seasons grouped by role, and coordinator comments (FIRST support emails are kept separate and folded away). Step through a list with ‹ › or the arrow keys.
 
 ### Find any volunteer
@@ -78,7 +79,7 @@ Pick where email opens from the **Email** menu at the top: Gmail (optionally a s
 
 - **Read-only until you confirm.** Loading only reads from VMS. Every change (assigning, targets, emails) is shown as a preview first and happens only when you confirm it.
 - **It uses your own VMS login.** VMS+ can only see and do what your VMS account already can.
-- **No servers.** Everything runs in your browser. Nothing is sent anywhere except VMS itself and the email drafts you choose to open (in Gmail, Outlook or your email app). Volunteer details stay in memory. The browser saves only your settings and staged changes, stored as ID numbers without volunteers' names or emails. If you give a Gmail account to use, that address of yours is saved with your settings.
+- **No servers.** Everything runs in your browser. Nothing is sent anywhere except VMS itself and the email drafts you choose to open (in Gmail, Outlook or your email app). Volunteer details stay in memory. The browser saves only your settings (including your reminder template, if you write one) and staged changes, stored as ID numbers without volunteers' names or emails. If you give a Gmail account to use, that address of yours is saved with your settings.
 - **Gentle on VMS.** VMS+ limits how fast it sends requests, retries when VMS is slow, and pauses if VMS asks it to back off.
 
 ## Install

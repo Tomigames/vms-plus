@@ -889,6 +889,17 @@
       .prow .pflags { grid-column: 1; grid-row: 2; }
     }
     .pname { font-weight: 600; cursor: pointer; }
+    .tpled { margin-top: 10px; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; }
+    .tplcols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+    .tpled input[type=text], .tpled textarea { width: 100%; box-sizing: border-box; font: inherit; }
+    .tpled textarea { resize: vertical; }
+    .tpllab { display: block; font-weight: 600; margin: 8px 0 4px; }
+    .tplsec { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 6px; }
+    .tplsec summary { cursor: pointer; font-weight: 600; }
+    .tplvars { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+    .tplvars .chip { cursor: help; }
+    .tplprev { white-space: pre-wrap; word-break: break-word; font: 13px/1.45 system-ui, sans-serif; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin: 0; position: sticky; top: 0; }
+    @media (max-width: 900px) { .tplcols { grid-template-columns: 1fr; } }
     details.hc > summary { font-weight: 600; margin: 0; }
     details.hc[open] > summary { margin-bottom: 8px; }
     .hcgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px 28px; align-items: start; }
@@ -1249,6 +1260,7 @@
       tab: d.tab, staffRole: d.staffRole, showAssigned: !!d.showAssigned, hideZero: !!d.hideZero, hideLast: !!d.hideLast, staffMode: d.staffMode === 'slot' ? 'slot' : 'person', theme: ['light', 'dark'].includes(d.theme) ? d.theme : 'auto', mailer: /^gmail/.test(d.mailer || '') ? 'gmail' : MAILERS.some(([k]) => k === d.mailer) ? d.mailer : '', gmailAccount: typeof d.gmailAccount === 'string' ? d.gmailAccount : '',
       showNeeded: !!d.showNeeded, showOther: !!d.showOther, showAges: d.showAges !== false, hidePast: d.hidePast !== false, showSetup: d.showSetup !== false,
       reminded: d.reminded && typeof d.reminded === 'object' ? d.reminded : {},
+      tpl: d.tpl && typeof d.tpl === 'object' && typeof d.tpl.body === 'string' ? d.tpl : null,
     };
   })();
   function saveDrafts() {
@@ -1258,6 +1270,7 @@
       selected: state.events.length ? [...state.selected] : saved.selected,
       tab: state.tab, staffRole: state.staffRole, showAssigned: state.showAssigned, hideZero: state.hideZero, hideLast: state.hideLast, staffMode: state.staffMode, theme: state.theme, mailer: state.mailer, gmailAccount: state.gmailAccount, showNeeded: state.showNeeded, showOther: state.showOther, showAges: state.showAges, hidePast: state.hidePast, showSetup: state.showSetup,
       reminded: state.reminded,
+      tpl: state.tpl,
     };
     try { localStorage.setItem(DRAFTS_KEY, JSON.stringify(data)); } catch (e) { /* progress just won't persist */ }
   }
@@ -1302,7 +1315,7 @@
     events: [], selected: new Set(), loaded: [], people: [],
     tab: ['staff', 'roles', 'people', 'find', 'times', 'notify', 'message'].includes(saved.tab) ? saved.tab : 'staff', busy: false,
     staffRole: saved.staffRole || '', staged: [], showAssigned: saved.showAssigned, poolSearch: '', staffConfirm: false, staffApplying: false, staffResult: null,
-    detail: null, hcOpen: false, hcOff: new Set(),
+    detail: null, hcOpen: false, hcOff: new Set(), tpl: saved.tpl, tplOpen: false,
     toggleKey: '', toggling: false, inviteLink: null, hideAsk: null, hiding: false,
     newRole: { open: false, name: '', desc: '', target: '1', allow: true, evs: null, confirming: false, saving: false, error: '', result: null },
     msg: { evs: null, aud: '0', allRoles: true, roles: new Set(), subject: '', message: '', bcc: false, confirming: false, sending: false, error: '', result: null },
@@ -2200,8 +2213,13 @@
                 : 'Opens each person\u2019s draft in a background ' + mailerName() + ' tab. Review and send them there.'),
             done ? h('button', { class: 'lnk', title: 'Lets you draft these people again, for a second round of reminders',
               onclick: () => { shown.forEach((p) => REMIND_KINDS.forEach((k) => { if (state.reminded[k]) delete state.reminded[k][p.id]; })); renderMain(); } },
-              'Clear drafted marks (' + done + ')') : null);
-        })()) : null,
+              'Clear drafted marks (' + done + ')') : null,
+            h('button', { class: 'lnk', onclick: () => {
+              if (!state.tpl) { state.tpl = defaultTemplate(); saveDrafts(); }
+              state.tplOpen = !state.tplOpen; renderMain();
+            } }, state.tplOpen ? 'Close template' : state.tpl ? 'Edit my template' : 'Use my own wording'));
+        })(),
+        state.tplOpen ? templateEditor(shown.find((p) => p.email && owed(p).length)) : null) : null,
       h('table', { class: 'ptable' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Volunteer'), loaded.map(({ ev }) => h('th', {}, evLabel(ev))), h('th', {}, 'Flags'), remind ? h('th', {}, 'Reminder') : null)),
         h('tbody', {}, shown.map((p) => h('tr', {},
@@ -2218,6 +2236,49 @@
               h('div', { class: 'sub' }, 'Covers ' + kinds.map((k) => REMIND_NAME[k]).join(', ') + (when ? ' · drafted ' + fmtDay(when) : '')),
             ];
           })()) : null)))));
+  }
+
+  // The reminder template editor: subject, body and each section, with a live preview for one person.
+  function templateEditor(sample) {
+    const tpl = state.tpl;
+    tpl.sections = tpl.sections || {};
+    const preview = h('pre', { class: 'tplprev' });
+    const showPreview = () => {
+      if (!sample) { preview.textContent = 'Nobody shown owes anything right now, so there is no one to preview.'; return; }
+      const m = reminderMsg(sample);
+      preview.textContent = 'To: ' + m.to + '\nSubject: ' + m.subject + '\n\n' + m.body;
+    };
+    const changed = () => { saveDrafts(); showPreview(); };
+    const area = (fk, value, rows, set) => h('textarea', { rows, value, 'data-fk': fk, oninput: (e) => { set(e.target.value); changed(); } });
+    const openSecs = (state.tplSecOpen = state.tplSecOpen || new Set());
+    const sec = (k) => (tpl.sections[k] = tpl.sections[k] || { ...defaultTemplate().sections[k] });
+    const out = h('div', { class: 'tpled' },
+      h('div', { class: 'tplcols' },
+        h('div', {},
+          h('label', { class: 'tpllab' }, 'Subject'),
+          h('input', { type: 'text', value: tpl.subject, 'data-fk': 'tplsubj', oninput: (e) => { tpl.subject = e.target.value; changed(); } }),
+          h('label', { class: 'tpllab' }, 'Email'),
+          area('tplbody', tpl.body, 10, (v) => { tpl.body = v; }),
+          h('div', { class: 'sub' }, 'Put {checklist} where the sections should go. Each person only gets the sections they owe.'),
+          TPL_SECTIONS.map(([k, name, when]) => h('details', { class: 'tplsec', open: openSecs.has(k), ontoggle: (e) => { if (e.target.open) openSecs.add(k); else openSecs.delete(k); } },
+            h('summary', {}, name, h('span', { class: 'sub' }, ' \u00b7 ' + when)),
+            h('label', { class: 'tpllab' }, 'Title'),
+            h('input', { type: 'text', value: sec(k).title, 'data-fk': 'tpl-' + k + '-t', oninput: (e) => { sec(k).title = e.target.value; changed(); } }),
+            h('label', { class: 'tpllab' }, 'Text'),
+            area('tpl-' + k + '-x', sec(k).text, k === 'pa' ? 8 : 4, (v) => { sec(k).text = v; }))),
+          h('div', { class: 'tplvars' }, h('strong', {}, 'Variables: '),
+            TPL_VARS.map(([k, what]) => h('span', { class: 'chip info', title: what }, '{' + k + '}'))),
+          h('div', { class: 'bar', style: 'margin:8px 0 0' },
+            h('button', { onclick: () => { state.tpl = defaultTemplate(); saveDrafts(); renderMain(); } }, 'Start over from the default'),
+            h('button', { class: 'lnk', title: 'Go back to VMS+\u2019s own wording and forget this template', onclick: () => {
+              state.tpl = null; state.tplOpen = false; saveDrafts(); renderMain(); toast('Back to the built-in wording.');
+            } }, 'Use the built-in wording instead'))),
+        h('div', {},
+          h('label', { class: 'tpllab' }, sample ? 'Preview: ' + sample.first + ' ' + sample.last : 'Preview'),
+          preview,
+          h('div', { class: 'sub' }, 'Saved in this browser as you type. Hover a variable to see what it fills in. The general reminder text for a BCC email keeps the built-in wording.'))));
+    showPreview();
+    return out;
   }
 
   // ----- Find tab -----
@@ -2519,9 +2580,74 @@
   };
   const owed = (p) => REMIND_KINDS.filter((k) => p.flags.includes(k));
 
+  // ----- Custom reminder templates -----
+  // A coordinator can replace the built-in wording with their own: a subject and body around {checklist}, and the
+  // text of each section. Saved with the settings in this browser. Without one, the built-in wording is used.
+  const TPL_SECTIONS = [
+    ['ypptraining', 'Youth Protection training', 'when VMS says this season\u2019s Youth Protection training is missing'],
+    ['yppscreening', 'Youth Protection screening', 'when Youth Protection is not cleared for any other reason (the screening step)'],
+    ['pa', 'Pennsylvania clearances', 'when their Pennsylvania clearances are incomplete'],
+    ['ca', 'California requirements', 'when their California requirements are incomplete'],
+    ['training', 'Required training', 'when courses for their role are not done'],
+    ['consent', 'Consent and Release form', 'when the consent form is not signed'],
+  ];
+  const TPL_VARS = [
+    ['first', 'their first name (preferred name if they gave one)'],
+    ['last', 'their last name'],
+    ['events', 'the names of their events, joined with \u201cand\u201d'],
+    ['dates', 'their event days, e.g. Sat 1/16 and Sun 1/17'],
+    ['roles', 'the roles they are assigned to (or applied for)'],
+    ['count', 'how many things they still owe'],
+    ['topic', 'the one section\u2019s title, or \u201cA few things to complete\u201d when there are several'],
+    ['checklist', 'the sections they owe, numbered when there is more than one'],
+    ['dashboard', 'a link to their FIRST Dashboard'],
+    ['courses', 'the courses they still need, one per line (Required training section only)'],
+  ];
+  const defaultTemplate = () => ({
+    subject: '{topic} before {events}',
+    body: 'Hi {first},\n\nThank you for volunteering as {roles} at {events} on {dates}. Here is what is still outstanding before the event:\n\n{checklist}\n\nQuestions? Just reply to this email.\n\nThank you!',
+    sections: {
+      ypptraining: { title: 'Youth Protection training', text: 'You still need to complete this season\u2019s FIRST Youth Protection training, and you cannot be confirmed in a role until you do. Sign in to your FIRST Dashboard to take it: {dashboard}' },
+      yppscreening: { title: 'Youth Protection screening', text: 'Your FIRST Youth Protection screening is not complete yet, and you cannot be confirmed in a role until it is. Sign in to your FIRST Dashboard and follow the screening steps shown there: {dashboard}' },
+      pa: { title: STATE_TEXT.Pennsylvania.title, text: [...STATE_TEXT.Pennsylvania.lines, 'Forms and guides: ' + YPP_URL].join('\n') },
+      ca: { title: STATE_TEXT.California.title, text: [...STATE_TEXT.California.lines, 'Forms and guides: ' + YPP_URL].join('\n') },
+      training: { title: 'Required training', text: 'Please complete the required training for your role in your FIRST Dashboard ({dashboard}):\n{courses}' },
+      consent: { title: 'Consent and Release form', text: 'Your FIRST Consent and Release form has not been signed yet. Please sign it in your FIRST Dashboard before the event: {dashboard}' },
+    },
+  });
+  // Fill {name} placeholders; unknown ones are left as typed, so a typo shows up in the preview.
+  const fillVars = (text, vars) => String(text || '').replace(/\{(\w+)\}/g, (m, k) => (vars[k.toLowerCase()] != null ? vars[k.toLowerCase()] : m));
+  const andList = (xs) => (xs.length <= 1 ? xs.join('') : xs.slice(0, -1).join(', ') + ' and ' + xs[xs.length - 1]);
+  function customReminder(kinds, p) {
+    const tpl = state.tpl, def = defaultTemplate();
+    const evs = state.loaded.filter(({ ev }) => p.ev[ev.id] && (p.ev[ev.id].assign.length || !p.assignedAnywhere)).map(({ ev }) => ev);
+    const days = [...new Set(evs.map((ev) => { const d = dateOf(ev.date); return d ? WEEKDAYS[d.getDay()] + ' ' + (d.getMonth() + 1) + '/' + d.getDate() : ''; }).filter(Boolean))];
+    const assigned = Object.values(p.ev).flatMap((e) => e.assign.filter((a) => !a.admin).map((a) => a.role));
+    const roles = [...new Set(assigned.length ? assigned : Object.values(p.ev).flatMap((e) => e.applied.map((a) => a.role)))];
+    const courses = missingTraining(p);
+    const keys = [];
+    if (kinds.includes('clearance')) keys.push(/training/i.test(p.clearance) ? 'ypptraining' : 'yppscreening');
+    if (kinds.includes('state')) (p.states || []).forEach((n) => keys.push(n === 'Pennsylvania' ? 'pa' : 'ca'));
+    if (kinds.includes('training')) keys.push('training');
+    if (kinds.includes('consent')) keys.push('consent');
+    const vars = {
+      first: p.first, last: p.last, events: andList([...new Set(evs.map((ev) => ev.name))]) || 'our event', dates: andList(days),
+      roles: andList(roles) || 'a volunteer', count: String(keys.length), dashboard: DASHBOARD_URL,
+      courses: courses.length ? courses.map((c) => '- ' + c).join('\n') : '- See your FIRST Dashboard for the list',
+    };
+    const secs = keys.map((k) => {
+      const sec = (tpl.sections && tpl.sections[k]) || def.sections[k];
+      return { title: fillVars(sec.title, vars), text: fillVars(sec.text, vars) };
+    });
+    vars.topic = secs.length === 1 ? secs[0].title : 'A few things to complete';
+    vars.checklist = secs.map((x, i) => (secs.length > 1 ? (i + 1) + '. ' : '') + x.title + '\n' + x.text).join('\n\n');
+    return { subject: fillVars(tpl.subject, vars).replace(/\s+/g, ' ').trim(), body: fillVars(tpl.body, vars) };
+  }
+
   // The text of a reminder covering `kinds`. With a person it is addressed to them; without, it is a general
   // version for a BCC email.
   function reminderText(kinds, p) {
+    if (p && state.tpl) return customReminder(kinds, p);
     const evs = state.loaded.filter(({ ev }) => !p || (p.ev[ev.id] && (p.ev[ev.id].assign.length || !p.assignedAnywhere))).map(({ ev }) => ev);
     const names = [...new Set(evs.map((ev) => ev.name))];
     const where = names.length ? names.join(' and ') : 'our event';
