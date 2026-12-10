@@ -1819,8 +1819,9 @@
         assigned.forEach((r) => {
           const email = (r.Email || '').toLowerCase(), name = nameOf(r), key = email || name;
           const roles = (r['Roles Assigned'] || '').split(/,|;/).map((s) => cleanRole(s)).filter(Boolean);
-          if (!people.has(key)) people.set(key, { name, email, roles: [] });
+          if (!people.has(key)) people.set(key, { name, email, phone: '', roles: [] });
           const p = people.get(key);
+          if (!p.phone && r.Phone) p.phone = String(r.Phone).trim();
           roles.forEach((role) => { if (!p.roles.includes(role)) p.roles.push(role); });
         });
         const applicants = new Map();
@@ -1849,15 +1850,61 @@
     return [...m.values()].sort((a, b) => a.localeCompare(b));
   }
 
+  // Everyone assigned to the picked role across the loaded events, one entry per person (a person in several events counts once).
+  function pvRoleVolunteers() {
+    const key = pv.role.toLowerCase(), seen = new Map();
+    pv.order.forEach((id) => {
+      const d = pv.data.get(id);
+      if (!d || d.error) return;
+      d.people.forEach((p) => {
+        if (!p.roles.some((r) => r.toLowerCase() === key)) return;
+        const k = p.email || p.name;
+        if (!seen.has(k)) seen.set(k, { ...p });
+        else if (!seen.get(k).phone && p.phone) seen.get(k).phone = p.phone;
+      });
+    });
+    return [...seen.values()];
+  }
+
+  // Phone as it shows on the People tab: (555) 555-5555 for ten digits, otherwise as VMS has it.
+  function pvPhone(s) {
+    const t = String(s || '').trim();
+    return /^\d{10}$/.test(t) ? t.replace(/(\d{3})(\d{3})(\d{4})/, '($1) $2-$3') : t;
+  }
+
+  async function copyPreview(kind) {
+    const list = pvRoleVolunteers();
+    let text, count;
+    if (kind === 'emails') {
+      const emails = list.map((p) => p.email).filter(Boolean);
+      text = emails.join('; '); count = emails.length;
+    } else if (kind === 'phones') {
+      const phones = list.map((p) => pvPhone(p.phone)).filter(Boolean);
+      text = phones.join('; '); count = phones.length;
+    } else {
+      // Tab-separated, so it pastes into a spreadsheet column by column.
+      text = [['Name', 'Email', 'Phone'], ...list.map((p) => [p.name, p.email, pvPhone(p.phone)])].map((r) => r.join('\t')).join('\n');
+      count = list.length;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      const what = kind === 'emails' ? 'email' : kind === 'phones' ? 'phone number' : 'row';
+      const missing = list.length - count;
+      toast('Copied ' + plural(count, what) + ' for ' + pv.role + '.' + (kind !== 'rows' && missing ? ' ' + missing + ' with no ' + (kind === 'emails' ? 'email' : 'phone') + ' on file.' : ''));
+    } catch (e) {
+      toast('Could not copy: ' + e.message);
+    }
+  }
+
   function exportPreview() {
     const cell = (v) => { const s = v == null ? '' : String(v); return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-    const rows = [['Event', 'Dates', 'Role', 'Status', 'Name', 'Email']];
+    const rows = [['Event', 'Dates', 'Role', 'Status', 'Name', 'Email', 'Phone']];
     pv.order.forEach((id) => {
       const d = pv.data.get(id);
       if (!d || d.error) return;
       const dates = (d.ev.date || '') + (d.ev.days > 1 ? ' (' + d.ev.days + ' days)' : '');
-      d.people.forEach((p) => p.roles.forEach((r) => rows.push([d.ev.name, dates, r, 'Assigned', p.name, p.email])));
-      d.applicants.forEach((a) => rows.push([d.ev.name, dates, a.role, 'Applied', a.name, a.email]));
+      d.people.forEach((p) => p.roles.forEach((r) => rows.push([d.ev.name, dates, r, 'Assigned', p.name, p.email, pvPhone(p.phone)])));
+      d.applicants.forEach((a) => rows.push([d.ev.name, dates, a.role, 'Applied', a.name, a.email, '']));
     });
     const url = URL.createObjectURL(new Blob(['﻿' + rows.map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' }));
     const a = h('a', { href: url, download: 'vms-minus-preview.csv' });
@@ -1880,6 +1927,12 @@
         roles.map((r) => h('option', { value: r, selected: r.toLowerCase() === key }, r))) : null,
       h('button', { class: 'primary', disabled: pv.busy, onclick: previewLoad }, 'Load'),
       h('button', { disabled: !pv.data.size, onclick: exportPreview }, 'Export CSV'),
+      h('button', { disabled: !pvRoleVolunteers().length, title: 'Email addresses of everyone assigned to ' + pv.role + ', across the loaded events',
+        onclick: () => copyPreview('emails') }, 'Copy emails'),
+      h('button', { disabled: !pvRoleVolunteers().length, title: 'Phone numbers of everyone assigned to ' + pv.role + ', across the loaded events',
+        onclick: () => copyPreview('phones') }, 'Copy phones'),
+      h('button', { disabled: !pvRoleVolunteers().length, title: 'Name, email and phone, one person per line. Pastes into a spreadsheet.',
+        onclick: () => copyPreview('rows') }, 'Copy name, email, phone'),
       h('button', { onclick: closePreview }, 'Close')));
     const body = h('main', {});
     if (!pv.data.size) {
