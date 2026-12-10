@@ -695,6 +695,11 @@
   // courses for roles they hold at this event count here.
   const owedTraining = (e) => (e && e.training ? e.training : []).filter((t) => t.required && !t.done
     && e.assign.some((a) => a.role.toLowerCase() === cleanRole(t.role || '').toLowerCase()));
+  const STATE_CLEARANCES = [{ key: 'YPPStatusPA', name: 'Pennsylvania', abbr: 'PA' }, { key: 'YPPStatusCA', name: 'California', abbr: 'CA' }];
+  const stateMissing = (t) => {
+    const s = String(t || '').trim();
+    return !!s && !/^meets/i.test(s) && !/no known roles/i.test(s);
+  };
   function buildPeople(loaded) {
     const people = new Map();
     const get = (v) => {
@@ -756,8 +761,13 @@
       const shifts = assigns.flatMap((a) => a.shifts);
       p.assignedAnywhere = assigns.length > 0;
       p.flags = [];
+      // Pennsylvania and California add their own clearances on top of FIRST's. VMS reports each state separately:
+      // "Meets ...", "Incomplete", "no known roles which require local state clearances", or blank (not checked).
+      p.states = STATE_CLEARANCES.filter(({ key }) => evs.some((e) => e.recs.some(({ v }) => stateMissing(v[key]))))
+        .map(({ name }) => name);
       if (p.age != null && p.age < 18) p.flags.push('minor');
       if (!p.cleared) p.flags.push('clearance');
+      if (p.states.length) p.flags.push('state');
       if (shifts.some((s) => s.time === ALL_DAY)) p.flags.push('allday');
       if (shifts.some((s) => !s.notified)) p.flags.push('unnotified');
       if (assigns.some((a) => a.shifts.length === 0 && !a.admin)) p.flags.push('noshift');
@@ -775,6 +785,7 @@
   const FLAG_LABEL = {
     minor: 'Minor',
     clearance: 'Needs clearance',
+    state: 'State clearances incomplete',
     allday: '6am–10pm',
     unnotified: 'Not notified',
     noshift: 'No shift set',
@@ -785,7 +796,15 @@
     consent: 'Consent not signed',
     returning: 'Here last season',
   };
-  const FLAG_TONE = { minor: 'info', clearance: 'bad', allday: 'warn', unnotified: 'warn', noshift: 'warn', multirole: 'info', partial: 'warn', rolediff: 'info', training: 'warn', consent: 'warn', returning: 'ok' };
+  // A person's flag as a chip. State clearances name the state ("PA clearances incomplete").
+  const flagChip = (p, f) => {
+    if (f === 'state') {
+      const abbr = (p.states || []).map((n) => STATE_CLEARANCES.find((x) => x.name === n).abbr).join(' and ');
+      return chip(FLAG_TONE.state, abbr + ' clearances incomplete', (p.states || []).join(' and ') + ' clearances are not complete in FIRST\u2019s records');
+    }
+    return chip(FLAG_TONE[f], FLAG_LABEL[f], f === 'clearance' ? p.clearance : '');
+  };
+  const FLAG_TONE = { minor: 'info', clearance: 'bad', state: 'bad', allday: 'warn', unnotified: 'warn', noshift: 'warn', multirole: 'info', partial: 'warn', rolediff: 'info', training: 'warn', consent: 'warn', returning: 'ok' };
 
   // ---------- UI ----------
 
@@ -898,6 +917,28 @@
       .prow .pflags { grid-column: 1; grid-row: 2; }
     }
     .pname { font-weight: 600; cursor: pointer; }
+    .tpled { margin-top: 10px; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; }
+    .tplcols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+    .tpled input[type=text], .tpled textarea { width: 100%; box-sizing: border-box; font: inherit; }
+    .tpled textarea { resize: vertical; }
+    .tpllab { display: block; font-weight: 600; margin: 8px 0 4px; }
+    .tplsec { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 6px; }
+    .tplsec summary { cursor: pointer; font-weight: 600; }
+    .tplvars { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+    .tplvars .chip { cursor: help; }
+    .tplprev { white-space: pre-wrap; word-break: break-word; font: 13px/1.45 system-ui, sans-serif; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin: 0; position: sticky; top: 0; }
+    @media (max-width: 900px) { .tplcols { grid-template-columns: 1fr; } }
+    details.hc > summary { font-weight: 600; margin: 0; }
+    details.hc[open] > summary { margin-bottom: 8px; }
+    .hcgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px 28px; align-items: start; }
+    .hcgrid h3 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
+    table.hct { width: auto; background: none; }
+    table.hct th, table.hct td { position: static; border: none; border-bottom: 1px solid var(--line); padding: 3px 12px 3px 0; }
+    table.hct td.num { text-align: right; }
+    table.hct td:first-child { white-space: nowrap; }
+    .hcevs { display: flex; flex-direction: column; gap: 2px; margin-bottom: 8px; }
+    .hcbig { margin: 4px 0 6px; } .hcbig .num { font-size: 22px; }
+    .hcnote { margin-top: 6px; max-width: 520px; }
     .lnk.pname { font-size: inherit; margin: 0; text-align: left; }
     input.findq { flex: 1 1 320px; max-width: 560px; }
     .findstat { margin-bottom: 8px; }
@@ -1251,6 +1292,7 @@
       allowed: Array.isArray(d.allowed) ? d.allowed.map(String) : [],
       ignoreWords: Array.isArray(d.ignoreWords) ? d.ignoreWords.map((w) => String(w).trim().toLowerCase()).filter(Boolean) : ['kickoff'],
       overviewRole: typeof d.overviewRole === 'string' ? d.overviewRole : '',
+      tpl: d.tpl && typeof d.tpl === 'object' && typeof d.tpl.body === 'string' ? d.tpl : null,
     };
   })();
   function saveDrafts() {
@@ -1261,6 +1303,7 @@
       tab: state.tab, staffRole: state.staffRole, showAssigned: state.showAssigned, hideZero: state.hideZero, hideLast: state.hideLast, staffMode: state.staffMode, theme: state.theme, mailer: state.mailer, gmailAccount: state.gmailAccount, showNeeded: state.showNeeded, showOther: state.showOther, showAges: state.showAges, hidePast: state.hidePast, showSetup: state.showSetup,
       reminded: state.reminded,
       ignored: [...state.ignored], allowed: [...state.allowed], ignoreWords: state.ignoreWords, overviewRole: state.overviewRole,
+      tpl: state.tpl,
     };
     try { localStorage.setItem(DRAFTS_KEY, JSON.stringify(data)); } catch (e) { /* progress just won't persist */ }
   }
@@ -1306,7 +1349,7 @@
     tab: ['overview', 'staff', 'roles', 'people', 'find', 'times', 'notify', 'message'].includes(saved.tab) ? saved.tab : 'staff', busy: false,
     ignored: new Set(saved.ignored), allowed: new Set(saved.allowed), ignoreWords: saved.ignoreWords, showIgnored: false, overviewRole: saved.overviewRole,
     staffRole: saved.staffRole || '', staged: [], showAssigned: saved.showAssigned, poolSearch: '', staffConfirm: false, staffApplying: false, staffResult: null,
-    detail: null,
+    detail: null, hcOpen: false, hcOff: new Set(), tpl: saved.tpl, tplOpen: false,
     toggleKey: '', toggling: false, inviteLink: null, hideAsk: null, hiding: false,
     newRole: { open: false, name: '', desc: '', target: '1', allow: true, evs: null, confirming: false, saving: false, error: '', result: null },
     msg: { evs: null, aud: '0', allRoles: true, roles: new Set(), subject: '', message: '', bcc: false, confirming: false, sending: false, error: '', result: null },
@@ -1776,8 +1819,9 @@
         assigned.forEach((r) => {
           const email = (r.Email || '').toLowerCase(), name = nameOf(r), key = email || name;
           const roles = (r['Roles Assigned'] || '').split(/,|;/).map((s) => cleanRole(s)).filter(Boolean);
-          if (!people.has(key)) people.set(key, { name, email, roles: [] });
+          if (!people.has(key)) people.set(key, { name, email, phone: '', roles: [] });
           const p = people.get(key);
+          if (!p.phone && r.Phone) p.phone = String(r.Phone).trim();
           roles.forEach((role) => { if (!p.roles.includes(role)) p.roles.push(role); });
         });
         const applicants = new Map();
@@ -1806,15 +1850,61 @@
     return [...m.values()].sort((a, b) => a.localeCompare(b));
   }
 
+  // Everyone assigned to the picked role across the loaded events, one entry per person (a person in several events counts once).
+  function pvRoleVolunteers() {
+    const key = pv.role.toLowerCase(), seen = new Map();
+    pv.order.forEach((id) => {
+      const d = pv.data.get(id);
+      if (!d || d.error) return;
+      d.people.forEach((p) => {
+        if (!p.roles.some((r) => r.toLowerCase() === key)) return;
+        const k = p.email || p.name;
+        if (!seen.has(k)) seen.set(k, { ...p });
+        else if (!seen.get(k).phone && p.phone) seen.get(k).phone = p.phone;
+      });
+    });
+    return [...seen.values()];
+  }
+
+  // Phone as it shows on the People tab: (555) 555-5555 for ten digits, otherwise as VMS has it.
+  function pvPhone(s) {
+    const t = String(s || '').trim();
+    return /^\d{10}$/.test(t) ? t.replace(/(\d{3})(\d{3})(\d{4})/, '($1) $2-$3') : t;
+  }
+
+  async function copyPreview(kind) {
+    const list = pvRoleVolunteers();
+    let text, count;
+    if (kind === 'emails') {
+      const emails = list.map((p) => p.email).filter(Boolean);
+      text = emails.join('; '); count = emails.length;
+    } else if (kind === 'phones') {
+      const phones = list.map((p) => pvPhone(p.phone)).filter(Boolean);
+      text = phones.join('; '); count = phones.length;
+    } else {
+      // Tab-separated, so it pastes into a spreadsheet column by column.
+      text = [['Name', 'Email', 'Phone'], ...list.map((p) => [p.name, p.email, pvPhone(p.phone)])].map((r) => r.join('\t')).join('\n');
+      count = list.length;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      const what = kind === 'emails' ? 'email' : kind === 'phones' ? 'phone number' : 'row';
+      const missing = list.length - count;
+      toast('Copied ' + plural(count, what) + ' for ' + pv.role + '.' + (kind !== 'rows' && missing ? ' ' + missing + ' with no ' + (kind === 'emails' ? 'email' : 'phone') + ' on file.' : ''));
+    } catch (e) {
+      toast('Could not copy: ' + e.message);
+    }
+  }
+
   function exportPreview() {
     const cell = (v) => { const s = v == null ? '' : String(v); return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-    const rows = [['Event', 'Dates', 'Role', 'Status', 'Name', 'Email']];
+    const rows = [['Event', 'Dates', 'Role', 'Status', 'Name', 'Email', 'Phone']];
     pv.order.forEach((id) => {
       const d = pv.data.get(id);
       if (!d || d.error) return;
       const dates = (d.ev.date || '') + (d.ev.days > 1 ? ' (' + d.ev.days + ' days)' : '');
-      d.people.forEach((p) => p.roles.forEach((r) => rows.push([d.ev.name, dates, r, 'Assigned', p.name, p.email])));
-      d.applicants.forEach((a) => rows.push([d.ev.name, dates, a.role, 'Applied', a.name, a.email]));
+      d.people.forEach((p) => p.roles.forEach((r) => rows.push([d.ev.name, dates, r, 'Assigned', p.name, p.email, pvPhone(p.phone)])));
+      d.applicants.forEach((a) => rows.push([d.ev.name, dates, a.role, 'Applied', a.name, a.email, '']));
     });
     const url = URL.createObjectURL(new Blob(['﻿' + rows.map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' }));
     const a = h('a', { href: url, download: 'vms-minus-preview.csv' });
@@ -1837,6 +1927,12 @@
         roles.map((r) => h('option', { value: r, selected: r.toLowerCase() === key }, r))) : null,
       h('button', { class: 'primary', disabled: pv.busy, onclick: previewLoad }, 'Load'),
       h('button', { disabled: !pv.data.size, onclick: exportPreview }, 'Export CSV'),
+      h('button', { disabled: !pvRoleVolunteers().length, title: 'Email addresses of everyone assigned to ' + pv.role + ', across the loaded events',
+        onclick: () => copyPreview('emails') }, 'Copy emails'),
+      h('button', { disabled: !pvRoleVolunteers().length, title: 'Phone numbers of everyone assigned to ' + pv.role + ', across the loaded events',
+        onclick: () => copyPreview('phones') }, 'Copy phones'),
+      h('button', { disabled: !pvRoleVolunteers().length, title: 'Name, email and phone, one person per line. Pastes into a spreadsheet.',
+        onclick: () => copyPreview('rows') }, 'Copy name, email, phone'),
       h('button', { onclick: closePreview }, 'Close')));
     const body = h('main', {});
     if (!pv.data.size) {
@@ -2041,6 +2137,7 @@
         h('strong', {}, state.inviteLink.label), state.inviteLink.error ? ': ' + state.inviteLink.error : (state.inviteLink.copied ? ' (copied)' : ' (copy it from here)'),
         state.inviteLink.url ? h('div', { class: 'linkbox' }, state.inviteLink.url) : null,
         h('button', { class: 'lnk', onclick: () => { state.inviteLink = null; renderMain(); } }, 'Dismiss')) : null,
+      headcountCard(),
       h('table', {},
         h('thead', {}, h('tr', {}, h('th', {}, 'Role'),
           loaded.map(({ ev }, i) => h('th', {}, evLabel(ev),
@@ -2051,6 +2148,101 @@
               h('button', { class: 'lnk', title: allDays(i) ? 'One link for every day of this event' : '', onclick: (e) => copyInvite(ev, null, e.currentTarget) }, 'Event invite link'),
               h('button', { class: 'lnk', title: 'Copy the QR code image and open VMS\'s QR code page', onclick: (e) => copyQr(ev, e.currentTarget) }, 'QR code')))))),
         h('tbody', {}, body)));
+  }
+
+  // ----- Headcount (Roles tab): people on site each day, for food; different people across events, for shirts -----
+
+  // Each calendar day across the loaded events: who is assigned that day (once each, whatever their roles or events),
+  // and the day's goal, which is the role targets of the events running that day added up.
+  function dailyHeadcount() {
+    const days = new Map();
+    const dayAt = (d) => {
+      const key = d.getTime();
+      if (!days.has(key)) days.set(key, { d, people: new Set(), goal: 0, events: [], setups: [] });
+      return days.get(key);
+    };
+    [...new Set(state.loaded.map((l) => l.src))].forEach((raw) => {
+      const ev = raw.ev, w = raw.sched, first = dateOf(ev.date);
+      if (!first && !w) return;
+      const base = w ? w.start : first;
+      const last = w ? dayGap(w.start, w.end) : 0;
+      const lead = w && first ? Math.max(0, Math.min(dayGap(w.start, first), last + 1)) : 0;
+      const at = (pos) => new Date(base.getFullYear(), base.getMonth(), base.getDate() + pos);
+      const eventDays = [];
+      for (let i = 0; i < Math.max(1, ev.days || 1); i++) eventDays.push(lead + i);
+      const goal = raw.roles.reduce((t, r) => t + (!r.admin && !r.inactive && r.counts ? Math.max(0, r.counts.target || 0) : 0), 0);
+      eventDays.forEach((pos) => { const x = dayAt(at(pos)); x.goal += goal; x.events.push(ev.name); });
+      raw.roles.forEach((r) => (Array.isArray(r.assigned) ? r.assigned : []).forEach((v) => {
+        const shifts = w ? v.Assignments || [] : [];
+        // Someone in a role with no shift set yet counts on every day of the event.
+        if (!shifts.length) { eventDays.forEach((pos) => dayAt(at(pos)).people.add(v.PeopleID)); return; }
+        shifts.forEach((a) => {
+          for (let pos = a.StartingPosition; pos < a.StartingPosition + (a.PositionsSpanned || 1); pos++) {
+            const x = dayAt(at(pos));
+            x.people.add(v.PeopleID);
+            if (pos < lead && !x.setups.includes(ev.name)) x.setups.push(ev.name);
+          }
+        });
+      }));
+    });
+    return [...days.values()].filter((x) => x.people.size || x.goal).sort((a, b) => a.d - b.d);
+  }
+
+  // Shirt sizes in their usual order, whatever words VMS puts around them ("Adult M", "Youth L"…).
+  const SIZE_ORDER = ['XXS', 'XS', 'S', 'M', 'L', 'XL', '2XL', '3XL', '4XL', '5XL'];
+  const sizeRank = (s) => {
+    const t = s.toUpperCase().replace(/\bXXL\b/, '2XL').replace(/\bXXXL\b/, '3XL').replace(/\bSMALL\b/, 'S').replace(/\bMEDIUM\b/, 'M').replace(/\bLARGE\b/, 'L');
+    const youth = /YOUTH|CHILD|KID/.test(t) ? 0 : 100;
+    const hit = SIZE_ORDER.map((x, i) => [x, i]).reverse().find(([x]) => new RegExp('(^|[^A-Z0-9])' + x + '([^A-Z0-9]|$)').test(t));
+    return hit ? youth + hit[1] : 1000;
+  };
+
+  function headcountCard() {
+    const daily = dailyHeadcount();
+    const raws = [...new Set(state.loaded.map((l) => l.src))];
+    const chosen = raws.filter((raw) => !state.hcOff.has(raw.ev.id));
+    const ids = new Set();
+    chosen.forEach((raw) => raw.roles.forEach((r) => (Array.isArray(r.assigned) ? r.assigned : []).forEach((v) => ids.add(v.PeopleID))));
+    const sizes = new Map();
+    let unread = 0, none = 0;
+    ids.forEach((id) => {
+      const pr = profiles.get(id);
+      if (!pr) { unread++; return; }
+      const s = (pr.shirt || '').trim();
+      if (!s) { none++; return; }
+      sizes.set(s, (sizes.get(s) || 0) + 1);
+    });
+    const sizeList = [...sizes].sort((a, b) => sizeRank(a[0]) - sizeRank(b[0]) || a[0].localeCompare(b[0]));
+    const md = (d) => WEEKDAYS[d.getDay()] + ' ' + (d.getMonth() + 1) + '/' + d.getDate();
+
+    return h('details', { class: 'card hc', open: state.hcOpen, ontoggle: (e) => { state.hcOpen = e.target.open; } },
+      h('summary', {}, 'Headcount for food and shirts'),
+      h('div', { class: 'hcgrid' },
+        h('section', {},
+          h('h3', {}, 'Food: people on site each day'),
+          daily.length ? h('table', { class: 'hct' },
+            h('thead', {}, h('tr', {}, h('th', {}, 'Day'), h('th', {}, 'People'), h('th', {}, 'Goal'), h('th', {}, 'Events'))),
+            h('tbody', {}, daily.map((x) => h('tr', {},
+              h('td', {}, md(x.d), !x.events.length ? h('span', { class: 'sub' }, ' setup') : null),
+              h('td', { class: 'num' + (x.goal && x.people.size < x.goal ? ' lo' : x.goal ? ' hi' : '') }, String(x.people.size)),
+              h('td', { class: 'num' }, x.goal ? String(x.goal) : '—'),
+              h('td', { class: 'sub' }, [...x.events, ...x.setups.map((n) => 'Setup: ' + n)].join(' · '))))))
+            : h('div', { class: 'sub' }, 'No event dates to count by.'),
+          h('div', { class: 'sub hcnote' }, 'Everyone assigned counts once a day, even in two roles or at two events. Anyone in a role with no shift set yet counts on every day of that event. '
+            + 'Goal is the event’s role targets added up, so someone filling two roles counts once here but fills two targets.')),
+        h('section', {},
+          h('h3', {}, 'Shirts: different people across events'),
+          raws.length > 1 ? h('div', { class: 'hcevs' }, raws.map((raw) => h('label', {},
+            h('input', { type: 'checkbox', checked: !state.hcOff.has(raw.ev.id),
+              onchange: (e) => { e.target.checked ? state.hcOff.delete(raw.ev.id) : state.hcOff.add(raw.ev.id); renderMain(); } }),
+            ' ' + evLabel(raw.ev)))) : null,
+          h('div', { class: 'hcbig' }, h('span', { class: 'num' }, String(ids.size)), ids.size === 1 ? ' person' : ' people',
+            h('span', { class: 'sub' }, ' assigned to ' + (chosen.length === raws.length ? (raws.length > 1 ? 'any of these events' : 'this event') : plural(chosen.length, 'chosen event')) + ', each counted once')),
+          sizeList.length ? h('div', {}, sizeList.map(([s, n]) => chip('plain', s + ': ' + n))) : null,
+          unread || none ? h('div', { class: 'sub' },
+            [unread ? h('span', {}, h('span', { class: 'spin', 'aria-hidden': 'true' }), 'Sizes still loading for ' + unread + (unread === 1 ? ' person' : ' people')) : null,
+              unread && none ? ' · ' : null, none ? none + ' gave no size' : null]) : null,
+          h('div', { class: 'sub hcnote' }, 'Shirt sizes come from each person’s VMS profile, read in the background after loading.'))));
   }
 
   // ----- Add a custom role (Roles tab) -----
@@ -2289,11 +2481,12 @@
     ['noshift', 'On schedule, no shift set'],
     ['partial', 'Assigned some days only'],
     ['rolediff', 'Role differs by day'],
-    ['todo', 'Anything outstanding (clearance, training, consent)'],
+    ['todo', 'Anything outstanding (clearance, state clearances, training, consent)'],
     ['training', 'Required training incomplete'],
     ['consent', 'Consent not signed'],
     ['returning', 'Here last season'],
     ['clearance', 'Needs clearance'],
+    ['state', 'PA or CA clearances incomplete'],
     ['minor', 'Minors'],
     ['adult', 'Adults only'],
   ];
@@ -2327,7 +2520,7 @@
     }
     const roleNames = [...new Set(loaded.flatMap(({ roles }) => roles.map((r) => r.name)))].sort();
     const emails = [...new Set(shown.map((p) => p.email).filter(Boolean))];
-    const remind = ['todo', 'clearance', 'training', 'consent'].includes(state.status) ? state.status : '';
+    const remind = ['todo', ...REMIND_KINDS].includes(state.status) ? state.status : '';
 
     const evCell = (ev, p) => {
       const e = p.ev[ev.id];
@@ -2368,7 +2561,7 @@
         h('button', { disabled: !shown.length, title: 'Copies the same roster; paste into cell A1 of a sheet', onclick: () => copyRoster(shown) }, 'Copy for Sheets')),
       remind ? h('div', { class: 'msg' },
         h('strong', {}, 'Reminders. '),
-        'Draft email opens one message per person covering everything they still owe: clearance, required training and the consent form, '
+        'Draft email opens one message per person covering everything they still owe: clearance, Pennsylvania or California clearances, required training and the consent form, '
           + 'whichever apply. Nothing is sent until you send it. To write to everyone at once, copy the emails for BCC and ',
         h('a', { href: '#', onclick: (e) => {
           e.preventDefault();
@@ -2386,8 +2579,13 @@
                 : 'Opens each person\u2019s draft in a background ' + mailerName() + ' tab. Review and send them there.'),
             done ? h('button', { class: 'lnk', title: 'Lets you draft these people again, for a second round of reminders',
               onclick: () => { shown.forEach((p) => REMIND_KINDS.forEach((k) => { if (state.reminded[k]) delete state.reminded[k][p.id]; })); renderMain(); } },
-              'Clear drafted marks (' + done + ')') : null);
-        })()) : null,
+              'Clear drafted marks (' + done + ')') : null,
+            h('button', { class: 'lnk', onclick: () => {
+              if (!state.tpl) { state.tpl = defaultTemplate(); saveDrafts(); }
+              state.tplOpen = !state.tplOpen; renderMain();
+            } }, state.tplOpen ? 'Close template' : state.tpl ? 'Edit my template' : 'Use my own wording'));
+        })(),
+        state.tplOpen ? templateEditor(shown.find((p) => p.email && owed(p).length)) : null) : null,
       h('table', { class: 'ptable' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Volunteer'), loaded.map(({ ev }) => h('th', {}, evLabel(ev))), h('th', {}, 'Flags'), remind ? h('th', {}, 'Reminder') : null)),
         h('tbody', {}, shown.map((p) => h('tr', {},
@@ -2395,7 +2593,7 @@
             nameLink(p),
             h('div', { class: 'sub' }, p.email + (p.age != null ? ' · age ' + p.age : ''))),
           loaded.map(({ ev }) => evCell(ev, p)),
-          h('td', {}, p.flags.map((f) => chip(FLAG_TONE[f], FLAG_LABEL[f], f === 'clearance' ? p.clearance : ''))),
+          h('td', {}, p.flags.map((f) => flagChip(p, f))),
           remind ? h('td', {}, (() => {
             const kinds = owed(p);
             const when = draftedWhen(p);
@@ -2404,6 +2602,49 @@
               h('div', { class: 'sub' }, 'Covers ' + kinds.map((k) => REMIND_NAME[k]).join(', ') + (when ? ' · drafted ' + fmtDay(when) : '')),
             ];
           })()) : null)))));
+  }
+
+  // The reminder template editor: subject, body and each section, with a live preview for one person.
+  function templateEditor(sample) {
+    const tpl = state.tpl;
+    tpl.sections = tpl.sections || {};
+    const preview = h('pre', { class: 'tplprev' });
+    const showPreview = () => {
+      if (!sample) { preview.textContent = 'Nobody shown owes anything right now, so there is no one to preview.'; return; }
+      const m = reminderMsg(sample);
+      preview.textContent = 'To: ' + m.to + '\nSubject: ' + m.subject + '\n\n' + m.body;
+    };
+    const changed = () => { saveDrafts(); showPreview(); };
+    const area = (fk, value, rows, set) => h('textarea', { rows, value, 'data-fk': fk, oninput: (e) => { set(e.target.value); changed(); } });
+    const openSecs = (state.tplSecOpen = state.tplSecOpen || new Set());
+    const sec = (k) => (tpl.sections[k] = tpl.sections[k] || { ...defaultTemplate().sections[k] });
+    const out = h('div', { class: 'tpled' },
+      h('div', { class: 'tplcols' },
+        h('div', {},
+          h('label', { class: 'tpllab' }, 'Subject'),
+          h('input', { type: 'text', value: tpl.subject, 'data-fk': 'tplsubj', oninput: (e) => { tpl.subject = e.target.value; changed(); } }),
+          h('label', { class: 'tpllab' }, 'Email'),
+          area('tplbody', tpl.body, 10, (v) => { tpl.body = v; }),
+          h('div', { class: 'sub' }, 'Put {checklist} where the sections should go. Each person only gets the sections they owe.'),
+          TPL_SECTIONS.map(([k, name, when]) => h('details', { class: 'tplsec', open: openSecs.has(k), ontoggle: (e) => { if (e.target.open) openSecs.add(k); else openSecs.delete(k); } },
+            h('summary', {}, name, h('span', { class: 'sub' }, ' \u00b7 ' + when)),
+            h('label', { class: 'tpllab' }, 'Title'),
+            h('input', { type: 'text', value: sec(k).title, 'data-fk': 'tpl-' + k + '-t', oninput: (e) => { sec(k).title = e.target.value; changed(); } }),
+            h('label', { class: 'tpllab' }, 'Text'),
+            area('tpl-' + k + '-x', sec(k).text, k === 'pa' ? 8 : 4, (v) => { sec(k).text = v; }))),
+          h('div', { class: 'tplvars' }, h('strong', {}, 'Variables: '),
+            TPL_VARS.map(([k, what]) => h('span', { class: 'chip info', title: what }, '{' + k + '}'))),
+          h('div', { class: 'bar', style: 'margin:8px 0 0' },
+            h('button', { onclick: () => { state.tpl = defaultTemplate(); saveDrafts(); renderMain(); } }, 'Start over from the default'),
+            h('button', { class: 'lnk', title: 'Go back to VMS+\u2019s own wording and forget this template', onclick: () => {
+              state.tpl = null; state.tplOpen = false; saveDrafts(); renderMain(); toast('Back to the built-in wording.');
+            } }, 'Use the built-in wording instead'))),
+        h('div', {},
+          h('label', { class: 'tpllab' }, sample ? 'Preview: ' + sample.first + ' ' + sample.last : 'Preview'),
+          preview,
+          h('div', { class: 'sub' }, 'Saved in this browser as you type. Hover a variable to see what it fills in. The general reminder text for a BCC email keeps the built-in wording.'))));
+    showPreview();
+    return out;
   }
 
   // ----- Find tab -----
@@ -2681,21 +2922,115 @@
     return out;
   }
   // The things a volunteer can still owe, in the order they are written in an email.
-  const REMIND_KINDS = ['clearance', 'training', 'consent'];
-  const REMIND_NAME = { clearance: 'clearance', training: 'training', consent: 'consent form' };
+  const REMIND_KINDS = ['clearance', 'state', 'training', 'consent'];
+  const REMIND_NAME = { clearance: 'clearance', state: 'state clearances', training: 'training', consent: 'consent form' };
+  const YPP_URL = 'https://www.firstinspires.org/programs/youth-protection-program';
+  const PA_FORM_URL = 'https://app.smartsheet.com/b/form/225f62e442bb48b0899d9a92b4ffe77b';
+  // What each state asks for, from FIRST's Youth Protection page.
+  const STATE_TEXT = {
+    Pennsylvania: {
+      title: 'Pennsylvania clearances',
+      lines: ['Pennsylvania law requires adults who volunteer with youth to hold state clearances, and yours are not complete in FIRST\u2019s records yet:',
+        '- PA Child Abuse History Clearance',
+        '- PA State Police Criminal History Clearance',
+        '- FBI fingerprint check, or the PA Resident Disclosure Statement if you have lived in Pennsylvania for the past 10 years',
+        'If you live outside Pennsylvania and volunteer here less than 30 days a year, the Non-Resident Disclosure Statement can be used instead. '
+          + 'Submit your documents to FIRST with this form, and allow up to 5 business days for them to show in your Dashboard: ' + PA_FORM_URL],
+    },
+    California: {
+      title: 'California requirements',
+      lines: ['California law requires regular volunteers with youth to complete two things, and yours are not complete in FIRST\u2019s records yet:',
+        '- A Live Scan fingerprint background check',
+        '- California Mandated Reporter training, taken through the state\u2019s official training site'],
+    },
+  };
   const owed = (p) => REMIND_KINDS.filter((k) => p.flags.includes(k));
+
+  // ----- Custom reminder templates -----
+  // A coordinator can replace the built-in wording with their own: a subject and body around {checklist}, and the
+  // text of each section. Saved with the settings in this browser. Without one, the built-in wording is used.
+  const TPL_SECTIONS = [
+    ['ypptraining', 'Youth Protection training', 'when VMS says this season\u2019s Youth Protection training is missing'],
+    ['yppscreening', 'Youth Protection screening', 'when Youth Protection is not cleared for any other reason (the screening step)'],
+    ['pa', 'Pennsylvania clearances', 'when their Pennsylvania clearances are incomplete'],
+    ['ca', 'California requirements', 'when their California requirements are incomplete'],
+    ['training', 'Required training', 'when courses for their role are not done'],
+    ['consent', 'Consent and Release form', 'when the consent form is not signed'],
+  ];
+  const TPL_VARS = [
+    ['first', 'their first name (preferred name if they gave one)'],
+    ['last', 'their last name'],
+    ['events', 'the names of their events, joined with \u201cand\u201d'],
+    ['dates', 'their event days, e.g. Sat 1/16 and Sun 1/17'],
+    ['roles', 'the roles they are assigned to (or applied for)'],
+    ['count', 'how many things they still owe'],
+    ['topic', 'the one section\u2019s title, or \u201cA few things to complete\u201d when there are several'],
+    ['checklist', 'the sections they owe, numbered when there is more than one'],
+    ['dashboard', 'a link to their FIRST Dashboard'],
+    ['courses', 'the courses they still need, one per line (Required training section only)'],
+  ];
+  const defaultTemplate = () => ({
+    subject: '{topic} before {events}',
+    body: 'Hi {first},\n\nThank you for volunteering as {roles} at {events} on {dates}. Here is what is still outstanding before the event:\n\n{checklist}\n\nQuestions? Just reply to this email.\n\nThank you!',
+    sections: {
+      ypptraining: { title: 'Youth Protection training', text: 'You still need to complete this season\u2019s FIRST Youth Protection training, and you cannot be confirmed in a role until you do. Sign in to your FIRST Dashboard to take it: {dashboard}' },
+      yppscreening: { title: 'Youth Protection screening', text: 'Your FIRST Youth Protection screening is not complete yet, and you cannot be confirmed in a role until it is. Sign in to your FIRST Dashboard and follow the screening steps shown there: {dashboard}' },
+      pa: { title: STATE_TEXT.Pennsylvania.title, text: [...STATE_TEXT.Pennsylvania.lines, 'Forms and guides: ' + YPP_URL].join('\n') },
+      ca: { title: STATE_TEXT.California.title, text: [...STATE_TEXT.California.lines, 'Forms and guides: ' + YPP_URL].join('\n') },
+      training: { title: 'Required training', text: 'Please complete the required training for your role in your FIRST Dashboard ({dashboard}):\n{courses}' },
+      consent: { title: 'Consent and Release form', text: 'Your FIRST Consent and Release form has not been signed yet. Please sign it in your FIRST Dashboard before the event: {dashboard}' },
+    },
+  });
+  // Fill {name} placeholders; unknown ones are left as typed, so a typo shows up in the preview.
+  const fillVars = (text, vars) => String(text || '').replace(/\{(\w+)\}/g, (m, k) => (vars[k.toLowerCase()] != null ? vars[k.toLowerCase()] : m));
+  const andList = (xs) => (xs.length <= 1 ? xs.join('') : xs.slice(0, -1).join(', ') + ' and ' + xs[xs.length - 1]);
+  function customReminder(kinds, p) {
+    const tpl = state.tpl, def = defaultTemplate();
+    const evs = state.loaded.filter(({ ev }) => p.ev[ev.id] && (p.ev[ev.id].assign.length || !p.assignedAnywhere)).map(({ ev }) => ev);
+    const days = [...new Set(evs.map((ev) => { const d = dateOf(ev.date); return d ? WEEKDAYS[d.getDay()] + ' ' + (d.getMonth() + 1) + '/' + d.getDate() : ''; }).filter(Boolean))];
+    const assigned = Object.values(p.ev).flatMap((e) => e.assign.filter((a) => !a.admin).map((a) => a.role));
+    const roles = [...new Set(assigned.length ? assigned : Object.values(p.ev).flatMap((e) => e.applied.map((a) => a.role)))];
+    const courses = missingTraining(p);
+    const keys = [];
+    if (kinds.includes('clearance')) keys.push(/training/i.test(p.clearance) ? 'ypptraining' : 'yppscreening');
+    if (kinds.includes('state')) (p.states || []).forEach((n) => keys.push(n === 'Pennsylvania' ? 'pa' : 'ca'));
+    if (kinds.includes('training')) keys.push('training');
+    if (kinds.includes('consent')) keys.push('consent');
+    const vars = {
+      first: p.first, last: p.last, events: andList([...new Set(evs.map((ev) => ev.name))]) || 'our event', dates: andList(days),
+      roles: andList(roles) || 'a volunteer', count: String(keys.length), dashboard: DASHBOARD_URL,
+      courses: courses.length ? courses.map((c) => '- ' + c).join('\n') : '- See your FIRST Dashboard for the list',
+    };
+    const secs = keys.map((k) => {
+      const sec = (tpl.sections && tpl.sections[k]) || def.sections[k];
+      return { title: fillVars(sec.title, vars), text: fillVars(sec.text, vars) };
+    });
+    vars.topic = secs.length === 1 ? secs[0].title : 'A few things to complete';
+    vars.checklist = secs.map((x, i) => (secs.length > 1 ? (i + 1) + '. ' : '') + x.title + '\n' + x.text).join('\n\n');
+    return { subject: fillVars(tpl.subject, vars).replace(/\s+/g, ' ').trim(), body: fillVars(tpl.body, vars) };
+  }
 
   // The text of a reminder covering `kinds`. With a person it is addressed to them; without, it is a general
   // version for a BCC email.
   function reminderText(kinds, p) {
+    if (p && state.tpl) return customReminder(kinds, p);
     const evs = state.loaded.filter(({ ev }) => !p || (p.ev[ev.id] && (p.ev[ev.id].assign.length || !p.assignedAnywhere))).map(({ ev }) => ev);
     const names = [...new Set(evs.map((ev) => ev.name))];
     const where = names.length ? names.join(' and ') : 'our event';
     const hello = p && p.first ? 'Hi ' + p.first + ',' : 'Hello,';
     const items = [];
     if (kinds.includes('clearance')) {
-      items.push({ title: 'Youth Protection screening', lines: ['Your FIRST Youth Protection screening is not complete yet, and you cannot be confirmed in a role until it is. '
-        + 'Sign in to your FIRST Dashboard and follow the screening steps shown there.'] });
+      // VMS says why someone isn't cleared: this season's training, or the screening (background check) step.
+      const why = p ? p.clearance : '';
+      items.push(/training/i.test(why)
+        ? { title: 'Youth Protection training', lines: ['You still need to complete this season\u2019s FIRST Youth Protection training, and you cannot be confirmed in a role until you do. '
+          + 'Sign in to your FIRST Dashboard to take it.'] }
+        : { title: 'Youth Protection screening', lines: ['Your FIRST Youth Protection screening is not complete yet, and you cannot be confirmed in a role until it is. '
+          + 'Sign in to your FIRST Dashboard and follow the screening steps shown there.'] });
+    }
+    if (kinds.includes('state')) {
+      // Without a person (the general BCC text) both states are described, so it fits anyone.
+      (p ? p.states || [] : STATE_CLEARANCES.map((x) => x.name)).forEach((n) => items.push({ ...STATE_TEXT[n] }));
     }
     if (kinds.includes('training')) {
       const courses = p ? missingTraining(p) : [];
@@ -2706,14 +3041,19 @@
     }
     const one = items.length === 1;
     const subject = one
-      ? { clearance: 'Youth Protection screening for ', training: 'Training to complete before ', consent: 'Consent and Release form for ' }[kinds[0]] + where
+      ? (kinds[0] === 'state' ? items[0].title + ' for ' : { clearance: items[0].title + ' for ', training: 'Training to complete before ', consent: 'Consent and Release form for ' }[kinds[0]]) + where
       : 'A few things to complete before ' + where;
     const intro = one ? 'There is one thing to take care of before the event.'
       : p ? 'There are ' + items.length + ' things to take care of before the event.'
         : 'One or more of the following may still be outstanding for you. Please check each one before the event.';
     const body = [hello, '', 'Thank you for volunteering at ' + where + '. ' + intro, ''];
     items.forEach((it, i) => { body.push((one ? '' : (i + 1) + '. ') + it.title, ...it.lines, ''); });
-    body.push((one ? 'This is' : items.length === 2 ? 'Both of these are' : 'All of these are') + ' in your FIRST Dashboard: ' + DASHBOARD_URL, '', 'Thank you!');
+    const stateItems = items.filter((it) => Object.values(STATE_TEXT).some((x) => x.title === it.title)).length;
+    const dash = items.length - stateItems;
+    if (dash) body.push((stateItems ? (dash === 1 ? 'The other item is' : 'The other items are') : one ? 'This is' : items.length === 2 ? 'Both of these are' : 'All of these are')
+      + ' in your FIRST Dashboard: ' + DASHBOARD_URL, '');
+    if (stateItems) body.push('FIRST\u2019s Youth Protection page has the forms and step-by-step guides: ' + YPP_URL, '');
+    body.push('Thank you!');
     return { subject, body: body.join('\n') };
   }
   // When this person's current reminder was last drafted (0 = not yet).
@@ -3013,6 +3353,9 @@
           const before = consentOf(next);
           try { await readProfile(next); } catch (e) { if (Date.now() < blockedUntil) throw e; profileFailed.add(next.id); }
           if (consentOf(next) !== before) profilesChanged = true;
+          // The headcount's shirt sizes fill in as profiles arrive, while it's open.
+          if (state.tab === 'roles' && state.hcOpen && !state.targetEdit && (unread.length === 1 || unread.length % 10 === 0)
+            && !(shadow.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(shadow.activeElement.tagName))) renderMain();
           // Redraw now and then so corrected consent flags show, but not while someone is typing.
           if (profilesChanged && (unread.length === 1 || ++profilesSince >= 15)) {
             profilesSince = 0;
@@ -3518,7 +3861,7 @@
             h('button', { class: 'xbtn', title: 'Next person (\u2192)', 'aria-label': 'Next person', disabled: at === list.length - 1, onclick: () => stepDetail(1) }, '\u203a'));
         })(),
         h('button', { class: 'xbtn paneclose', onclick: closeDetail, title: 'Close (Esc)', 'aria-label': 'Close this volunteer' }, '×')),
-      person.flags.length ? h('div', {}, person.flags.map((f) => chip(FLAG_TONE[f], FLAG_LABEL[f], f === 'clearance' ? person.clearance : ''))) : '',
+      person.flags.length ? h('div', {}, person.flags.map((f) => flagChip(person, f))) : '',
       h('div', {}, perEvent),
       h('h3', {}, 'Contact'),
       kv([
