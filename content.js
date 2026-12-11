@@ -1779,7 +1779,7 @@
   // ----- VMS-: a read-only preview, built only from VMS's reports -----
   // Per event: the Assigned Volunteers report (19) and the applications report (27), two exports each. It changes
   // nothing in VMS and does not read the per-role lists that the change tools need.
-  const pv = { order: [], data: new Map(), role: '', busy: false, progress: '', error: '' };
+  const pv = { order: [], data: new Map(), role: '', busy: false, progress: '', error: '', notice: '' };
   const pvRoot = h('div', { class: 'root', hidden: true });
   const pvLaunch = h('button', { class: 'launch', style: 'right: 100px', title: 'Read-only preview, built from VMS reports. Changes nothing.',
     onclick: () => openPreview() }, 'VMS-');
@@ -1796,7 +1796,7 @@
 
   async function previewLoad() {
     if (pv.busy) return;
-    pv.error = '';
+    pv.error = ''; pv.notice = '';
     if (!state.events.length) {
       try { state.events = await listEvents(); } catch (e) { pv.error = e.message; renderPreview(); return; }
     }
@@ -1886,14 +1886,26 @@
       text = [['Name', 'Email', 'Phone'], ...list.map((p) => [p.name, p.email, pvPhone(p.phone)])].map((r) => r.join('\t')).join('\n');
       count = list.length;
     }
-    try {
-      await navigator.clipboard.writeText(text);
-      const what = kind === 'emails' ? 'email' : kind === 'phones' ? 'phone number' : 'row';
-      const missing = list.length - count;
-      toast('Copied ' + plural(count, what) + ' for ' + pv.role + '.' + (kind !== 'rows' && missing ? ' ' + missing + ' with no ' + (kind === 'emails' ? 'email' : 'phone') + ' on file.' : ''));
-    } catch (e) {
-      toast('Could not copy: ' + e.message);
-    }
+    // The main VMS+ panel is hidden while VMS- is open, so the result is shown in this panel's header.
+    const ok = await copyText(text);
+    const what = kind === 'emails' ? 'email' : kind === 'phones' ? 'phone number' : 'row';
+    const missing = list.length - count;
+    pv.notice = ok
+      ? 'Copied ' + plural(count, what) + ' for ' + pv.role + '.' + (kind !== 'rows' && missing ? ' ' + missing + ' with no ' + (kind === 'emails' ? 'email' : 'phone') + ' on file.' : '')
+      : 'Could not copy. Try again, or use Export CSV.';
+    renderPreview();
+  }
+
+  // Clipboard API first. If the page refuses it, copy through a hidden textarea instead.
+  async function copyText(text) {
+    try { await navigator.clipboard.writeText(text); return true; } catch (e) { /* fall back below */ }
+    const ta = h('textarea', { value: text, style: 'position:fixed;opacity:0;top:0;left:0' });
+    document.documentElement.append(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    ta.remove();
+    return ok;
   }
 
   function exportPreview() {
@@ -1922,7 +1934,7 @@
     const key = pv.role.toLowerCase();
     pvRoot.append(h('header', {},
       h('h1', {}, 'VMS-'),
-      h('span', { class: 'muted status' }, pv.busy ? h('span', { class: 'spin', 'aria-hidden': 'true' }) : null, pv.error || pv.progress),
+      h('span', { class: 'muted status' }, pv.busy ? h('span', { class: 'spin', 'aria-hidden': 'true' }) : null, pv.notice || pv.error || pv.progress),
       roles.length ? h('select', { onchange: (e) => { pv.role = e.target.value; renderPreview(); } },
         roles.map((r) => h('option', { value: r, selected: r.toLowerCase() === key }, r))) : null,
       h('button', { class: 'primary', disabled: pv.busy, onclick: previewLoad }, 'Load'),
