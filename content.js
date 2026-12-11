@@ -1779,7 +1779,7 @@
   // ----- VMS-: a read-only preview, built only from VMS's reports -----
   // Per event: the Assigned Volunteers report (19) and the applications report (27), two exports each. It changes
   // nothing in VMS and does not read the per-role lists that the change tools need.
-  const pv = { order: [], data: new Map(), role: '', busy: false, progress: '', error: '', notice: '' };
+  const pv = { order: [], data: new Map(), role: '', busy: false, progress: '', error: '', notice: '', shown: null };
   const pvRoot = h('div', { class: 'root', hidden: true });
   const pvLaunch = h('button', { class: 'launch', style: 'right: 100px', title: 'Read-only preview, built from VMS reports. Changes nothing.',
     onclick: () => openPreview() }, 'VMS-');
@@ -1892,8 +1892,12 @@
     const missing = list.length - count;
     pv.notice = ok
       ? 'Copied ' + plural(count, what) + ' for ' + pv.role + '.' + (kind !== 'rows' && missing ? ' ' + missing + ' with no ' + (kind === 'emails' ? 'email' : 'phone') + ' on file.' : '')
-      : 'Could not copy. Try again, or use Export CSV.';
+      : 'The browser blocked copying. The text is in the box below: click it, then Ctrl+C.';
+    // When the browser blocks copying, show the text so it can be selected and copied by hand.
+    pv.shown = ok ? null : { text, label: plural(count, what) + ' for ' + pv.role };
     renderPreview();
+    const box = pvRoot.querySelector('textarea.copybox');
+    if (box) { box.focus(); box.select(); }
   }
 
   // Clipboard API first. If the page refuses it, copy through a hidden textarea instead.
@@ -1947,6 +1951,13 @@
         onclick: () => copyPreview('rows') }, 'Copy name, email, phone'),
       h('button', { onclick: closePreview }, 'Close')));
     const body = h('main', {});
+    if (pv.shown) {
+      body.append(h('div', { class: 'msg' },
+        h('div', { class: 'sub' }, 'Copy ' + pv.shown.label + ':'),
+        h('textarea', { class: 'copybox', readonly: true, rows: 4, style: 'width:100%;font:inherit',
+          value: pv.shown.text, onfocus: (e) => e.target.select() }),
+        h('div', {}, h('button', { onclick: () => { pv.shown = null; renderPreview(); } }, 'Hide'))));
+    }
     if (!pv.data.size) {
       body.append(h('div', { class: 'msg' }, pv.busy ? 'Working…' : 'Nothing loaded yet. Press Load.'));
     } else if (!roles.length) {
