@@ -1850,20 +1850,23 @@
     return [...m.values()].sort((a, b) => a.localeCompare(b));
   }
 
-  // Everyone assigned to the picked role across the loaded events, one entry per person (a person in several events counts once).
-  function pvRoleVolunteers() {
-    const key = pv.role.toLowerCase(), seen = new Map();
+  // Everyone assigned to the picked role, one group per loaded event. Within an event a person counts once (multi-day repeats are merged).
+  // A person at two events appears in both groups, so each copied line says which event they are at.
+  function pvRoleByEvent() {
+    const key = pv.role.toLowerCase(), groups = [];
     pv.order.forEach((id) => {
       const d = pv.data.get(id);
       if (!d || d.error) return;
+      const seen = new Map();
       d.people.forEach((p) => {
         if (!p.roles.some((r) => r.toLowerCase() === key)) return;
         const k = p.email || p.name;
         if (!seen.has(k)) seen.set(k, { ...p });
         else if (!seen.get(k).phone && p.phone) seen.get(k).phone = p.phone;
       });
+      if (seen.size) groups.push({ ev: d.ev, people: [...seen.values()] });
     });
-    return [...seen.values()];
+    return groups;
   }
 
   // Phone as it shows on the People tab: (555) 555-5555 for ten digits, otherwise as VMS has it.
@@ -1873,23 +1876,25 @@
   }
 
   async function copyPreview(kind) {
-    const list = pvRoleVolunteers();
+    const groups = pvRoleByEvent();
+    const people = groups.reduce((n, g) => n + g.people.length, 0);
     let text, count;
-    if (kind === 'emails') {
-      const emails = list.map((p) => p.email).filter(Boolean);
-      text = emails.join('; '); count = emails.length;
-    } else if (kind === 'phones') {
-      const phones = list.map((p) => pvPhone(p.phone)).filter(Boolean);
-      text = phones.join('; '); count = phones.length;
+    if (kind === 'emails' || kind === 'phones') {
+      // One line per event, starting with the event name: "Event name: a; b; c".
+      const field = kind === 'emails' ? (p) => p.email : (p) => pvPhone(p.phone);
+      const lines = groups.map((g) => ({ name: g.ev.name, vals: g.people.map(field).filter(Boolean) })).filter((l) => l.vals.length);
+      text = lines.map((l) => l.name + ': ' + l.vals.join('; ')).join('\n');
+      count = lines.reduce((n, l) => n + l.vals.length, 0);
     } else {
-      // Tab-separated, so it pastes into a spreadsheet column by column.
-      text = [['Name', 'Email', 'Phone'], ...list.map((p) => [p.name, p.email, pvPhone(p.phone)])].map((r) => r.join('\t')).join('\n');
-      count = list.length;
+      // Tab-separated with the event on every row, so it pastes into a spreadsheet column by column.
+      const rows = [['Event', 'Name', 'Email', 'Phone'], ...groups.flatMap((g) => g.people.map((p) => [g.ev.name, p.name, p.email, pvPhone(p.phone)]))];
+      text = rows.map((r) => r.join('\t')).join('\n');
+      count = people;
     }
     // The main VMS+ panel is hidden while VMS- is open, so the result is shown in this panel's header.
-    const ok = await copyText(text);
+    const ok = await copyPlain(text);
     const what = kind === 'emails' ? 'email' : kind === 'phones' ? 'phone number' : 'row';
-    const missing = list.length - count;
+    const missing = people - count;
     pv.notice = ok
       ? 'Copied ' + plural(count, what) + ' for ' + pv.role + '.' + (kind !== 'rows' && missing ? ' ' + missing + ' with no ' + (kind === 'emails' ? 'email' : 'phone') + ' on file.' : '')
       : 'The browser blocked copying. The text is in the box below: click it, then Ctrl+C.';
@@ -1901,7 +1906,8 @@
   }
 
   // Clipboard API first. If the page refuses it, copy through a hidden textarea instead.
-  async function copyText(text) {
+  // (Named copyPlain: copyText is already used further down for the roster copy, and a second function with the same name silently replaced this one.)
+  async function copyPlain(text) {
     try { await navigator.clipboard.writeText(text); return true; } catch (e) { /* fall back below */ }
     const ta = h('textarea', { value: text, style: 'position:fixed;opacity:0;top:0;left:0' });
     document.documentElement.append(ta);
@@ -1943,11 +1949,11 @@
         roles.map((r) => h('option', { value: r, selected: r.toLowerCase() === key }, r))) : null,
       h('button', { class: 'primary', disabled: pv.busy, onclick: previewLoad }, 'Load'),
       h('button', { disabled: !pv.data.size, onclick: exportPreview }, 'Export CSV'),
-      h('button', { disabled: !pvRoleVolunteers().length, title: 'Email addresses of everyone assigned to ' + pv.role + ', across the loaded events',
+      h('button', { disabled: !pvRoleByEvent().length, title: 'Email addresses of everyone assigned to ' + pv.role + ', across the loaded events',
         onclick: () => copyPreview('emails') }, 'Copy emails'),
-      h('button', { disabled: !pvRoleVolunteers().length, title: 'Phone numbers of everyone assigned to ' + pv.role + ', across the loaded events',
+      h('button', { disabled: !pvRoleByEvent().length, title: 'Phone numbers of everyone assigned to ' + pv.role + ', across the loaded events',
         onclick: () => copyPreview('phones') }, 'Copy phones'),
-      h('button', { disabled: !pvRoleVolunteers().length, title: 'Name, email and phone, one person per line. Pastes into a spreadsheet.',
+      h('button', { disabled: !pvRoleByEvent().length, title: 'Name, email and phone, one person per line. Pastes into a spreadsheet.',
         onclick: () => copyPreview('rows') }, 'Copy name, email, phone'),
       h('button', { onclick: closePreview }, 'Close')));
     const body = h('main', {});
